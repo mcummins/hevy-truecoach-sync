@@ -991,15 +991,59 @@ def load_resolver(
     return ExerciseResolver(hist, tpl, overrides=overrides)
 
 
+# Approved-override targets that switch to a loaded template when Cillian's
+# plan text says the movement is loaded. Keyed by the override's base template
+# id, so it survives the override being re-approved via `add-override`. Without
+# this an approved override wins outright and the "weighted" promotion in
+# build_hevy_exercise (step 2) never runs — TC "Dips" + "Weighted" would stay
+# on the reps-only "Chest Dip". Set 2026-11-27 per Mark.
+#
+# Each entry: base id → (weighted id, weighted title, trigger regex).
+_WEIGHTED_ONLY = re.compile(r"\bweighted\b", re.IGNORECASE)
+# "weight" / "weights" / "weighted" — for exercises where Cillian writes
+# things like "add weight" or "hold a weight" rather than "Weighted".
+_WEIGHT_OR_WEIGHTED = re.compile(r"\bweight(?:ed|s)?\b", re.IGNORECASE)
+# Phrases that contain "weight" but mean the opposite; removed before matching.
+# ("bodyweight" and "unweighted" as single words never match \bweight anyway.)
+_NOT_LOADED = re.compile(
+    r"\b(?:body[\s-]+weight|no(?:\s+added|\s+extra)?\s+weights?|without\s+(?:a\s+|any\s+)?weights?)\b",
+    re.IGNORECASE)
+
+WEIGHTED_VARIANTS = {
+    # Chest Dip — "weighted" only
+    "6FCD7755": ("29472BE1", "Chest Dip (Weighted)", _WEIGHTED_ONLY),
+    # Back Extension (Hyperextension), i.e. TC "45° Back Raise" — "weight" or "weighted"
+    "4F5866F8": ("091737FA", "Back Extension (Weighted Hyperextension)",
+                 _WEIGHT_OR_WEIGHTED),
+}
+
+
+def _weighted_variant_for(template_id, plan_text: Optional[str]):
+    """Return (id, title) of the weighted template for an override target
+    when the plan text matches that entry's trigger, else None."""
+    entry = WEIGHTED_VARIANTS.get(template_id)
+    if not plan_text or not entry:
+        return None
+    wid, wtitle, trigger = entry
+    if not trigger.search(_NOT_LOADED.sub(" ", plan_text)):
+        return None
+    return wid, wtitle
+
+
 def _rest_seconds_for(resolved_title: Optional[str]) -> int:
     """Default rest per exercise. Per Mark's preference:
       - Deadlift (barbell)  → 150s
+      - Hack Squat          → 150s (machine or barbell; set 2026-11-27)
       - Squat (barbell)     → 120s
       - Everything else     → 90s
     """
     if not resolved_title:
         return 90
     t = resolved_title.lower()
+    # Hack squat is the one machine lift that gets extended rest — check it
+    # before the machine exclusion below swallows "Hack Squat (Machine)".
+    if "hack squat" in t:
+        return 150
     # Exclude variants that aren't the heavy barbell versions.
     if "machine" in t or "smith" in t or "dip" in t or "dumbbell" in t:
         return 90
@@ -1102,6 +1146,9 @@ def build_hevy_exercise(
     if override:
         tid    = override["exercise_template_id"]
         ttitle = override["resolved_title"]
+        weighted = _weighted_variant_for(tid, plan_text)
+        if weighted:
+            tid, ttitle = weighted
         conf   = "approved"
         alt    = []
         prefix = override.get("notes_prefix")

@@ -750,6 +750,77 @@ def test_build_hevy_override_applies_notes_prefix():
     assert out["notes"].startswith("Single arm")
 
 
+def test_rest_seconds_hack_squat_150():
+    # Hack squat gets 2.5 min even though it's a machine lift.
+    assert _rest_seconds_for("Hack Squat (Machine)") == 150
+    assert _rest_seconds_for("Hack Squat") == 150
+
+
+def _dips_resolver():
+    return ExerciseResolver([], [], overrides={
+        "dips": {
+            "exercise_template_id": "6FCD7755",
+            "resolved_title": "Chest Dip",
+            "notes_prefix": None,
+            "per_hand": False,
+        }
+    })
+
+
+def test_dips_override_promotes_to_weighted_when_plan_says_weighted():
+    from truecoach_to_hevy import build_hevy_exercise
+    out = build_hevy_exercise(
+        "Dips", "Weighted\nStart at 5kg\n3 x 6-8\nRIR 2", _dips_resolver())
+    assert out["exercise_template_id"] == "29472BE1"
+    assert out["resolved_title"] == "Chest Dip (Weighted)"
+    assert out["confidence"] == "approved"
+
+
+def test_dips_override_stays_bodyweight_without_weighted():
+    from truecoach_to_hevy import build_hevy_exercise
+    r = _dips_resolver()
+    for plan in ("3 x 8-10\nRIR 2", "Unweighted\n3 x 8", None):
+        out = build_hevy_exercise("Dips", plan, r)
+        assert out["exercise_template_id"] == "6FCD7755", plan
+        assert out["resolved_title"] == "Chest Dip"
+
+
+def _back_raise_resolver():
+    return ExerciseResolver([], [], overrides={
+        "45 back raise": {
+            "exercise_template_id": "4F5866F8",
+            "resolved_title": "Back Extension (Hyperextension)",
+            "notes_prefix": None,
+        }
+    })
+
+
+def test_back_raise_override_promotes_on_weight_or_weighted():
+    from truecoach_to_hevy import build_hevy_exercise
+    r = _back_raise_resolver()
+    for plan in ("Weighted\n3 x 10-12", "Hold a weight at your chest\n3 x 12",
+                 "Add weight if easy\n3 x 12", "3 x 12\nUse weights"):
+        out = build_hevy_exercise("45\u00b0 Back Raise", plan, r)
+        assert out["exercise_template_id"] == "091737FA", plan
+        assert out["resolved_title"] == "Back Extension (Weighted Hyperextension)"
+        assert out["confidence"] == "approved"
+
+
+def test_back_raise_override_stays_bodyweight_otherwise():
+    from truecoach_to_hevy import build_hevy_exercise
+    r = _back_raise_resolver()
+    for plan in ("3 x 12-15\nRIR 2", "Bodyweight\n3 x 15", "Body weight only\n3 x 15",
+                 "No weight\n3 x 15", "Unweighted\n3 x 15", None):
+        out = build_hevy_exercise("45\u00b0 Back Raise", plan, r)
+        assert out["exercise_template_id"] == "4F5866F8", plan
+
+
+def test_dips_override_needs_weighted_not_just_weight():
+    from truecoach_to_hevy import build_hevy_exercise
+    out = build_hevy_exercise("Dips", "Shift weight forward\n3 x 8", _dips_resolver())
+    assert out["exercise_template_id"] == "6FCD7755"
+
+
 def test_resolver_normalize_stiff_leg_works_at_start_of_string():
     """Word-boundary regex must fire even with no leading space."""
     norm = ExerciseResolver._normalize("Stiff Leg Deadlift")
