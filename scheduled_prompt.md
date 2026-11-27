@@ -477,6 +477,53 @@ python3 feedback_tips.py mark-bootstrap-done
 A repeat run with no new pending workouts and `feedback_bootstrap_done`
 true falls back to the cheap-probe path automatically.
 
+### 1d. Missing-video alert (added 2026-10-30)
+
+Some TC exercises ship without a demo video (an upload failed). Mark wants
+a push alert when that happens. Whenever you have a TC edit page open
+(Step 2b reverse drill, or the forward push), check every card:
+
+```js
+[...document.querySelectorAll('li.workoutDisplay-exercise')].map(li => ({
+  title: (li.querySelector('h4[data-test="workout-item-title"]')?.innerText || '').trim(),
+  has_video: li.querySelector('video') !== null,   // verified 2026-10-30
+  plan: (li.querySelector('p.til')?.innerText || ''),
+  note: li.querySelector('textarea')?.value || ''
+}))
+```
+
+A card with no `<video>` element has no video (verified 2026-10-30: Hack
+Squat in workout 623268495 had none; the other five had a `video.vjs-tech`).
+Give the player a few seconds to render after navigate before judging.
+
+**Only judge a workout dated today or earlier (changed 2026-11-11).** TC
+does not render the video player at all on future-dated workouts: every
+card's `.bucket-media` holds just the position prefix, so `has_video` is
+false for the whole workout. Seen 2026-11-11: Fri 13 Nov (5/5) and Mon
+16 Nov (6/6) came back all-false while that day's workout showed 6/6 —
+and earlier runs had "alerted" every exercise of three future workouts the
+same way. So skip the check entirely for any workout whose date is after
+today, and do **not** add its exercises to `cache.video_alerted` (that
+would suppress a real alert once the day arrives). As a second guard, if
+*every* card on a today-or-earlier workout lacks a `<video>`, treat it as
+a render failure rather than a gap: wait ~5 s, re-query once, and if it is
+still all-false, skip the alert and mention it in the Step 6 log line
+instead.
+
+**Opt-out:** skip the alert for an exercise if its plan text or textarea
+note says Mark has no video for it (case-insensitive match on `no video`,
+`without video`, `video not available`, or `no demo`). Mark may also add
+an explicit exclusion list here later.
+
+**Alert:** one `PushNotification` per run listing every workout date +
+exercise missing a video, e.g. `Missing video: Fri 2026-11-06 — Hack Squat,
+Jefferson Curl`. Dedupe: track already-alerted `(tc_id, title)` pairs in
+`cache.video_alerted` (add via a small Python snippet reading/writing
+`.sync_cache.json`) so the same gap isn't re-sent every run. Only the
+upcoming-list workouts dated today or earlier are checked on drills (in
+practice: today's workout, while it is still in Upcoming); on steady-state
+runs (no TC page opened per workout) the check is skipped by design.
+
 ## Step 2 — Drill only where change was detected
 
 ### 2a. Forward drill (only if Step 1a said to)
